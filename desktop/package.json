@@ -1,0 +1,20 @@
+{
+  "dependencies": {
+    "onnxruntime-node": "^1.19.2"
+  },
+  "description": "Snatch — اخطف مقطعك بأعلى جودة وبدون علامة مائية (TikTok وInstagram وX وYouTube) وحذف موسيقى على الجهاز",
+  "devDependencies": {
+    "electron": "33.2.1"
+  },
+  "license": "UNLICENSED",
+  "main": "src/main.js",
+  "name": "snatch-desktop",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "electron .",
+    "test:engine": "node test/engine-test.js"
+  },
+  "version": "0.0.1",
+  "productName": "Snatch"
+}

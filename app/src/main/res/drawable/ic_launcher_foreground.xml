@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Snatch: a swift grab — speed swooshes sweeping into a bold
+         downward arrow, Minimal gold on dark. -->
+    <path android:fillColor="#00000000"
+        android:strokeColor="#C9A86A" android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M18,34 q22,-10 40,-4"/>
+    <path android:fillColor="#00000000"
+        android:strokeColor="#8A6F3E" android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M14,50 q20,-8 36,-3"/>
+    <path android:fillColor="#00000000"
+        android:strokeColor="#5C4A28" android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M18,66 q16,-6 30,-2"/>
+    <!-- grab arrow, leaning into the motion -->
+    <path android:fillColor="#C9A86A"
+        android:pathData="M58,24h13v30l12,-12 8,8 -26,26 -26,-26 8,-8 11,11z"/>
+    <!-- tray -->
+    <path android:fillColor="#F2EDE3"
+        android:pathData="M42,84h44v6h-44z"/>
+</vector>

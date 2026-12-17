@@ -1,0 +1,25 @@
+# secrets and signing — never commit
+*.keystore
+*.jks
+.publish-token
+local.properties
+keystore.properties
+
+# build outputs
+build/
+build-manual/
+app/build/
+*.apk
+*.aab
+*.idsig
+libs/
+.gradle/
+
+# desktop build outputs
+desktop/node_modules/
+desktop/dist/
+desktop/out/
+
+# misc
+.DS_Store
+*.log

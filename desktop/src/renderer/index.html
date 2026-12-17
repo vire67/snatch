@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'">
+<title>Snatch — اخطف مقطعك</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="dropOverlay"><div class="drop-box">أفلت الرابط أو الملف هنا</div></div>
+
+<aside id="rail">
+  <div class="mark">⚡</div>
+  <div class="app-name" dir="ltr">Snatch</div>
+  <div class="app-sub">اخطف مقطعك بسرعة</div>
+  <nav>
+    <button class="nav active" data-page="home">⌂&ensp;الرئيسية</button>
+    <button class="nav" data-page="history">◷&ensp;السجل</button>
+    <button class="nav" data-page="tools">✂&ensp;الأدوات</button>
+    <button class="nav" data-page="settings">⚙&ensp;الإعدادات</button>
+  </nav>
+  <div class="rail-foot">
+    <button id="openFolderBtn" class="ghost">فتح مجلد الحفظ</button>
+    <span id="verChip" class="chip">v0.0.1</span>
+  </div>
+</aside>
+
+<main>
+  <!-- الرئيسية -->
+  <section id="page-home" class="page active">
+    <header class="head">
+      <div>
+        <h1 dir="ltr" style="text-align:right">Snatch</h1>
+        <p class="gold">اخطف مقطعك بأعلى جودة وبدون علامة مائية</p>
+      </div>
+    </header>
+    <div class="card hidden" id="updateBanner" style="background:var(--selected);border-color:var(--gold);margin-bottom:16px">
+      <h2 id="updateBannerTitle"></h2>
+      <p class="muted" id="updateBannerNotes" style="white-space:pre-line"></p>
+      <button id="updateBannerBtn" class="btn primary" style="margin-top:10px">حدّث الحين من داخل التطبيق</button>
+    </div>
+    <div class="cols">
+      <div class="col">
+        <div class="card">
+          <h2>رابط المقطع</h2>
+          <div class="chips" id="platformChips">
+            <span class="chip" data-plat="TikTok">TikTok</span>
+            <span class="chip" data-plat="Instagram">Instagram</span>
+            <span class="chip" data-plat="X">X</span>
+            <span class="chip" data-plat="YouTube">YouTube</span>
+          </div>
+          <textarea id="urlInput" dir="ltr" rows="3" placeholder="الصق رابط المقطع هنا… أو اسحبه وأفلته في النافذة"></textarea>
+          <div class="row">
+            <button id="pasteBtn" class="btn grow2">⎘&ensp;لصق من الحافظة</button>
+            <button id="clearBtn" class="btn grow1">مسح</button>
+          </div>
+          <button id="fetchBtn" class="btn primary big">جلب المقطع</button>
+          <p id="statusText" class="status"></p>
+        </div>
+        <div class="card">
+          <h2>✂&ensp;أدوات المقطع</h2>
+          <p class="muted">حذف الموسيقى من ملف عندك، إدارة نموذج الذكاء الاصطناعي، وصيغة الصوت الناتج — كلها في صفحة الأدوات.</p>
+          <button class="btn" data-goto="tools">فتح الأدوات</button>
+        </div>
+        <p class="foot muted">الملفات تنحفظ في مجلد الحفظ اللي تختاره من الإعدادات. المحتوى الخاص أو المحذوف أو المدفوع ما يتحمّل.</p>
+      </div>
+
+      <div class="col wide">
+        <div class="card" id="resultPlaceholder">
+          <div class="ph-mark">S</div>
+          <h2 class="center">النتيجة بتظهر هنا</h2>
+          <p class="muted center">الصق رابطًا من TikTok أو Instagram أو X أو YouTube، وبتظهر الصورة والجودات الحقيقية وأزرار التحميل وحذف الموسيقى.</p>
+        </div>
+        <div class="card hidden" id="resultCard">
+          <img id="thumb" alt="">
+          <h2 id="resTitle"></h2>
+          <p id="resMeta" class="muted"></p>
+          <h3>اختر الجودة</h3>
+          <div id="qualityList"></div>
+          <button id="bestBtn" class="btn primary big">تحميل أعلى جودة</button>
+          <button id="audioBtn" class="btn">الصوت فقط</button>
+          <div class="sep-head">حذف الموسيقى بالذكاء الاصطناعي — على جهازك بس، بدون رفع الملف لأي خادم</div>
+          <p class="muted small">الزر الذهبي يطلع لك مقطع فيديو بصوت نظيف. الزرين اللي تحته صوت فقط.</p>
+          <button id="applyVideoBtn" class="btn primary big">فيديو بدون موسيقى</button>
+          <div class="row">
+            <button id="noMusicBtn" class="btn grow1">صوت فقط بدون موسيقى</button>
+            <button id="musicOnlyBtn" class="btn grow1">موسيقى فقط (صوت)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- السجل -->
+  <section id="page-history" class="page">
+    <header class="head">
+      <div><h1>السجل الخاص</h1><p class="muted">آخر المقاطع اللي جلبتها، محفوظة على جهازك بس.</p></div>
+      <button id="historyClearBtn" class="btn danger">مسح الكل</button>
+    </header>
+    <input id="historySearch" type="text" placeholder="ابحث بالعنوان أو المنصة…">
+    <div id="historyList"></div>
+  </section>
+
+  <!-- الأدوات -->
+  <section id="page-tools" class="page">
+    <header class="head"><div><h1>الأدوات</h1><p class="muted">معالجة على جهازك بس، بدون رفع ملفاتك لأي خادم.</p></div></header>
+    <div class="cols">
+      <div class="col">
+        <div class="card">
+          <h2>حذف الموسيقى من ملف عندك</h2>
+          <p class="muted">اختر أي مقطع صوت أو فيديو من جهازك، أو اسحبه وأفلته في النافذة. إذا كان فيديو، الخيار الأول والأبرز يطلع لك مقطع فيديو بدون موسيقى، وتقدر بعد تطلع صوت فقط أو موسيقى فقط. ينعزل الصوت البشري عن الموسيقى على الجهاز نفسه وبدون اتصال بعد تجهيز النموذج. أول مرة بينزّل نموذج الذكاء الاصطناعي مرة واحدة (66.8 MB) ويتحقق من بصمته. الصدى والريفيرب والكورال قد يبقى منها أثر بسيط حسب المقطع.</p>
+          <button id="pickFileBtn" class="btn primary">اختيار ملف من الجهاز</button>
+          <div id="localFileBox" class="hidden">
+            <p id="localFileName" class="file-name" dir="ltr"></p>
+            <button id="localVideoBtn" class="btn primary big">فيديو بدون موسيقى</button>
+            <div class="row">
+              <button id="localVocalsBtn" class="btn grow1">صوت فقط بدون موسيقى</button>
+              <button id="localMusicBtn" class="btn grow1">موسيقى فقط (صوت)</button>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h2>أماكن الحفظ</h2>
+          <p class="muted">كل النواتج تنحفظ في مجلد الحفظ:</p>
+          <p id="saveDirText" class="file-name" dir="ltr"></p>
+          <div class="row">
+            <button id="pickFolderBtn" class="btn grow1">تغيير المجلد</button>
+            <button id="openFolderBtn2" class="btn grow1">فتح المجلد</button>
+          </div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card">
+          <h2>نموذج حذف الموسيقى</h2>
+          <p class="muted">نموذج UVR-MDX-NET Voc FT يشتغل على جهازك بس، والمعالجة خاصة وبدون اتصال بعد تنزيله مرة واحدة (66.8 MB) مع تحقق من بصمته SHA-256.</p>
+          <p id="modelStatus"></p>
+          <div class="row">
+            <button id="modelDlBtn" class="btn primary grow1">تنزيل النموذج الحين</button>
+            <button id="modelDelBtn" class="btn grow1">حذف النموذج</button>
+          </div>
+          <h3>صيغة ملف الصوت الناتج</h3>
+          <div class="row" id="sepFormatRow">
+            <button class="btn seg grow1" data-fmt="m4a">M4A عالي الجودة</button>
+            <button class="btn seg grow1" data-fmt="wav">WAV بدون ضغط</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- الإعدادات -->
+  <section id="page-settings" class="page">
+    <header class="head"><div><h1>الإعدادات</h1><p class="muted">تفضيلاتك محفوظة على جهازك بس.</p></div></header>
+    <div class="cols">
+      <div class="col">
+        <div class="card">
+          <h2>مجلد الحفظ</h2>
+          <p class="muted">وين تنحفظ المقاطع والصوت الناتج.</p>
+          <p id="saveDirText2" class="file-name" dir="ltr"></p>
+          <div class="row">
+            <button id="pickFolderBtn2" class="btn primary grow1">اختيار مجلد</button>
+            <button id="openFolderBtn3" class="btn grow1">فتح المجلد</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>الجودة الافتراضية</h2>
+          <p class="muted">الجودة اللي تنختار تلقائيًا أول ما ينجلب المقطع.</p>
+          <div class="row" id="qualityPrefRow">
+            <button class="btn seg grow1" data-q="best">الأعلى دائمًا</button>
+            <button class="btn seg grow1" data-q="1080">حتى 1080p</button>
+            <button class="btn seg grow1" data-q="720">حتى 720p</button>
+            <button class="btn seg grow1" data-q="480">حتى 480p</button>
+          </div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card">
+          <h2>تحديثات التطبيق</h2>
+          <p class="muted">التطبيق يحدّث نفسه من داخله، ما تحتاج تنزّل شيء يدويًا. إعداداتك وسجلك محفوظة وما تضيع مع التحديث.</p>
+          <p id="updateStatus" style="margin-top:8px"></p>
+          <p class="muted small" id="updateNotes" style="white-space:pre-line"></p>
+          <div class="row">
+            <button id="updateCheckBtn" class="btn grow1">فحص التحديثات</button>
+            <button id="updateInstallBtn" class="btn primary grow1 hidden">حدّث الحين</button>
+          </div>
+          <h3>الفحص التلقائي عند التشغيل</h3>
+          <div class="row" id="autoUpdateRow">
+            <button class="btn seg grow1" data-au="1">مفعّل</button>
+            <button class="btn seg grow1" data-au="0">موقوف</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>عن التطبيق</h2>
+          <p class="muted">Snatch لسطح المكتب — TikTok بدون علامة مائية، وInstagram وX وYouTube بأعلى جودة، وحذف موسيقى على الجهاز بنموذج UVR-MDX-NET. نفس مصادر وحدود نسخة الأندرويد: المحتوى الخاص أو المحذوف أو المدفوع ما يتحمّل، وخوادم Cobalt المجتمعية لإنستغرام قد تتعطل أحيانًا.</p>
+          <p class="muted" id="aboutVer"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="progressDock" class="hidden">
+  <div class="dock-main">
+    <div id="dockStage">…</div>
+    <div class="bar"><div id="dockBar"></div></div>
+    <div id="dockDetail" class="muted small"></div>
+  </div>
+  <button id="cancelBtn" class="btn danger">إلغاء</button>
+</div>
+
+<div id="doneDock" class="hidden">
+  <div class="dock-main">
+    <div>تم ✓</div>
+    <div id="donePath" class="muted small" dir="ltr"></div>
+  </div>
+  <button id="doneOpenBtn" class="btn primary">فتح الملف</button>
+  <button id="doneRevealBtn" class="btn">إظهار في المجلد</button>
+  <button id="doneCopyBtn" class="btn">نسخ المسار</button>
+  <button id="doneCloseBtn" class="btn ghost">✕</button>
+</div>
+
+<div id="toast" class="hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>
