@@ -2140,10 +2140,11 @@ public class MainActivity extends Activity {
         return info;
     }
 
-    // ---------- X (syndication API, native variants) ----------
+    // ---------- X (syndication, then fxTwitter, then vxTwitter fallbacks) ----------
+    // Syndication started returning 403 for public posts (verified 2026-12-19),
+    // so fxTwitter (full mp4 variant list) and vxTwitter back it up.
     static String xToken(String id) {
         double x = (Double.parseDouble(id) / 1e15) * Math.PI;
-        // emulate JS Number.toString(36)
         String digits = "0123456789abcdefghijklmnopqrstuvwxyz";
         long ip = (long) x;
         double frac = x - ip;
@@ -2164,17 +2165,29 @@ public class MainActivity extends Activity {
         }
         return sb.toString().replaceAll("0+|\\.", "");
     }
-    MediaInfo fetchX(String url) throws Exception {
-        Matcher m = Pattern.compile("status/(\\d+)").matcher(url);
-        if (!m.find()) throw new Exception("ما لقيت رقم المنشور في رابط X");
-        String id = m.group(1);
-        String api = "https://cdn.syndication.twimg.com/tweet-result?id=" + id + "&lang=ar&token=" + xToken(id);
-        JSONObject j;
-        try {
-            j = new JSONObject(httpGet(api, null));
-        } catch (Exception e) {
-            throw new Exception("تعذر جلب منشور X. يمكن الحساب محمي أو المنشور محذوف. (" + e.getMessage() + ")");
+    Quality xQuality(String vurl, long bitrate, long durationSec, int vidIndex) {
+        Matcher dm = Pattern.compile("/(\\d+)x(\\d+)/").matcher(vurl);
+        String dim = ""; int h = 0;
+        if (dm.find()) {
+            dim = dm.group(1) + "×" + dm.group(2);
+            h = Math.min(Integer.parseInt(dm.group(1)), Integer.parseInt(dm.group(2)));
         }
+        String label = (h >= 2160 ? "4K" : h >= 1440 ? "1440p" : h >= 1080 ? "1080p" : h >= 720 ? "720p" : h >= 480 ? "480p" : h > 0 ? h + "p" : "فيديو")
+                + (vidIndex > 1 ? " · فيديو " + vidIndex : "");
+        Quality q = new Quality(label, dim, vurl, "mp4", "video/mp4", 0);
+        if (bitrate > 0 && durationSec > 0) q.size = bitrate / 8 * durationSec;
+        return q;
+    }
+    MediaInfo xFinish(MediaInfo info) {
+        if (!info.qualities.isEmpty()) {
+            info.audio = new Quality("الصوت", "استخراج من المقطع",
+                    info.qualities.get(info.qualities.size() - 1).url, "m4a", "audio/mp4", 3);
+        }
+        return info;
+    }
+    MediaInfo fetchXSyndication(String id, String url) throws Exception {
+        String api = "https://cdn.syndication.twimg.com/tweet-result?id=" + id + "&lang=ar&token=" + xToken(id);
+        JSONObject j = new JSONObject(httpGet(api, null));
         MediaInfo info = new MediaInfo();
         info.platform = "X"; info.sourceUrl = url;
         info.title = j.optString("text");
@@ -2194,25 +2207,93 @@ public class MainActivity extends Activity {
             for (int k = 0; k < variants.length(); k++) {
                 JSONObject v = variants.getJSONObject(k);
                 if (!"video/mp4".equals(v.optString("content_type"))) continue;
-                String vurl = v.optString("url");
-                long bitrate = v.optLong("bitrate", 0);
-                Matcher dm = Pattern.compile("/(\\d+)x(\\d+)/").matcher(vurl);
-                String dim = dm.find() ? dm.group(1) + "×" + dm.group(2) : "";
-                int h = dm.reset().find() ? Integer.parseInt(dm.group(2)) : 0;
-                String label = (h >= 2160 ? "4K" : h >= 1440 ? "1440p" : h >= 1080 ? "1080p" : h >= 720 ? "720p" : h >= 480 ? "480p" : h + "p")
-                        + (vidIndex > 1 ? " · فيديو " + vidIndex : "");
-                Quality q = new Quality(label, dim, vurl, "mp4", "video/mp4", 0);
-                if (bitrate > 0 && info.durationSec > 0) q.size = bitrate / 8 * info.durationSec;
-                qs.add(q);
+                qs.add(xQuality(v.optString("url"), v.optLong("bitrate", 0), info.durationSec, vidIndex));
             }
             Collections.sort(qs, (a, b) -> Long.compare(b.size, a.size));
             info.qualities.addAll(qs);
         }
-        if (!info.qualities.isEmpty()) {
-            Quality a = new Quality("الصوت", "استخراج من المقطع", info.qualities.get(info.qualities.size() - 1).url, "m4a", "audio/mp4", 3);
-            info.audio = a;
+        if (info.qualities.isEmpty()) throw new Exception("المنشور ما فيه فيديو");
+        return xFinish(info);
+    }
+    MediaInfo fetchXFx(String user, String id, String url) throws Exception {
+        JSONObject j = new JSONObject(httpGet("https://api.fxtwitter.com/" + user + "/status/" + id, null));
+        JSONObject t = j.optJSONObject("tweet");
+        if (t == null) throw new Exception("fxTwitter: " + j.optString("message", "لا توجد بيانات"));
+        MediaInfo info = new MediaInfo();
+        info.platform = "X"; info.sourceUrl = url;
+        info.title = t.optString("text");
+        JSONObject media = t.optJSONObject("media");
+        JSONArray vids = media == null ? null : media.optJSONArray("videos");
+        if (vids == null && media != null) {
+            JSONArray all = media.optJSONArray("all");
+            vids = new JSONArray();
+            if (all != null) for (int i = 0; i < all.length(); i++) {
+                JSONObject m = all.getJSONObject(i);
+                if ("video".equals(m.optString("type"))) vids.put(m);
+            }
         }
-        return info;
+        int vidIndex = 0;
+        if (vids != null) for (int i = 0; i < vids.length(); i++) {
+            JSONObject m = vids.getJSONObject(i);
+            vidIndex++;
+            if (info.thumb == null) info.thumb = m.optString("thumbnail_url", null);
+            if (info.durationSec < 0 && m.optDouble("duration", 0) > 0)
+                info.durationSec = (long) m.optDouble("duration");
+            JSONArray formats = m.optJSONArray("formats");
+            List<Quality> qs = new ArrayList<>();
+            if (formats != null) for (int k = 0; k < formats.length(); k++) {
+                JSONObject f = formats.getJSONObject(k);
+                if (!"mp4".equals(f.optString("container")) || f.optString("url").isEmpty()) continue;
+                qs.add(xQuality(f.optString("url"), f.optLong("bitrate", 0), info.durationSec, vidIndex));
+            }
+            if (qs.isEmpty() && !m.optString("url").isEmpty())
+                qs.add(xQuality(m.optString("url"), 0, info.durationSec, vidIndex));
+            Collections.sort(qs, (a, b) -> Long.compare(b.size, a.size));
+            info.qualities.addAll(qs);
+        }
+        if (info.qualities.isEmpty()) throw new Exception("المنشور ما فيه فيديو");
+        return xFinish(info);
+    }
+    MediaInfo fetchXVx(String user, String id, String url) throws Exception {
+        JSONObject j = new JSONObject(httpGet("https://api.vxtwitter.com/" + user + "/status/" + id, null));
+        MediaInfo info = new MediaInfo();
+        info.platform = "X"; info.sourceUrl = url;
+        info.title = j.optString("text");
+        JSONArray ext = j.optJSONArray("media_extended");
+        int vidIndex = 0;
+        if (ext != null) for (int i = 0; i < ext.length(); i++) {
+            JSONObject m = ext.getJSONObject(i);
+            String type = m.optString("type");
+            if (!"video".equals(type) && !"gif".equals(type)) continue;
+            vidIndex++;
+            if (info.thumb == null) info.thumb = m.optString("thumbnail_url", null);
+            if (info.durationSec < 0 && m.optLong("duration_millis", 0) > 0)
+                info.durationSec = m.optLong("duration_millis") / 1000;
+            if (!m.optString("url").isEmpty())
+                info.qualities.add(xQuality(m.optString("url"), 0, info.durationSec, vidIndex));
+        }
+        if (info.qualities.isEmpty()) throw new Exception("المنشور ما فيه فيديو");
+        return xFinish(info);
+    }
+    MediaInfo fetchX(String url) throws Exception {
+        Pattern pat = Pattern.compile("([A-Za-z0-9_]{1,15})/status(?:es)?/(\\d+)");
+        Matcher m = pat.matcher(url);
+        if (!m.find()) m = pat.matcher(resolveRedirect(url));
+        if (!m.find()) throw new Exception("ما لقيت رقم المنشور في رابط X");
+        String user = m.group(1), id = m.group(2);
+        StringBuilder errors = new StringBuilder();
+        try { return fetchXSyndication(id, url); }
+        catch (Exception e) { errors.append(e.getMessage()).append(" | "); }
+        try { return fetchXFx(user, id, url); }
+        catch (Exception e) { errors.append(e.getMessage()).append(" | "); }
+        try { return fetchXVx(user, id, url); }
+        catch (Exception e) { errors.append(e.getMessage()); }
+        String joined = errors.toString();
+        if (joined.contains("ما فيه فيديو")) throw new Exception("المنشور ما فيه فيديو قابل للتحميل.");
+        if (joined.contains("404") || joined.toLowerCase(Locale.US).contains("not found"))
+            throw new Exception("منشور X غير موجود أو محذوف، أو الحساب محمي.");
+        if (joined.contains("429")) throw new Exception("X حدّد الطلبات مؤقتًا. جرّب بعد شوي.");
+        throw new Exception("تعذر جلب منشور X من كل المسارات. يمكن الحساب محمي أو صار عطل مؤقت، جرّب بعد شوي.");
     }
 
     // ---------- YouTube (InnerTube VISIONOS + visitorData, mux on device) ----------

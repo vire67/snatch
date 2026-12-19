@@ -1,3 +1,31 @@
+# v0.0.2 — إصلاح جلب X / X fetch fix
+
+## بالعربية
+
+- إصلاح عطل جلب روابط X: مسار syndication صار يرد 403 حتى على المنشورات
+  العامة، فأضفنا مسارين احتياطيين (fxTwitter ثم vxTwitter) يستخرجان كل
+  جودات mp4 المتاحة مع العنوان والصورة المصغرة، في أندرويد وويندوز ولينكس.
+- رسائل خطأ أوضح تفرق بين منشور محذوف/حساب محمي وحد مؤقت وفشل المسارات.
+- الملفات: APK شامل واحد + ويندوز ZIP + لينكس tar.gz + SHA256SUMS.txt،
+  والتحديث من داخل التطبيق كالمعتاد.
+
+تنبيه: أداة للمحتوى العام فقط، وأنت مسؤول عن حقوق ما تحمّله. بُني بالذكاء الاصطناعي.
+
+## English
+
+- Fixed X link fetching: the syndication endpoint now returns 403 even for
+  public posts, so fxTwitter and vxTwitter fallbacks extract every available
+  mp4 quality with title and thumbnail on Android, Windows, and Linux.
+- Clearer errors distinguishing deleted/protected posts, rate limits, and
+  path failures.
+- Assets: one universal APK + Windows ZIP + Linux tar.gz + SHA256SUMS.txt,
+  with in-app self-update as before.
+
+Note: public content only; you are responsible for the rights to what you
+download. Built with AI.
+
+---
+
 # v0.0.1 — أول إصدار منشور / First public release
 
 ## بالعربية

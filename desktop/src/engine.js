@@ -177,22 +177,32 @@ async function fetchTikTok(url) {
   return info;
 }
 
-// ---------- X (syndication API, native variants) ----------
+// ---------- X (syndication, then fxTwitter, then vxTwitter fallbacks) ----------
+// Syndication started returning 403 for public posts (verified 2026-12-19),
+// so fxTwitter (full mp4 variant list) and vxTwitter back it up.
 function xToken(id) {
   return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/0+|\./g, '');
 }
-async function fetchX(url) {
-  const m = /status\/(\d+)/.exec(url);
-  if (!m) throw new Error('ما لقيت رقم المنشور في رابط X');
-  const id = m[1];
+function xQuality(vurl, bitrate, durationSec, vidIndex) {
+  const dm = /\/(\d+)x(\d+)\//.exec(vurl || '');
+  const dim = dm ? dm[1] + '×' + dm[2] : '';
+  const h = dm ? Math.min(parseInt(dm[1], 10), parseInt(dm[2], 10)) : 0;
+  const label = (h >= 2160 ? '4K' : h >= 1440 ? '1440p' : h >= 1080 ? '1080p' : h >= 720 ? '720p' : h >= 480 ? '480p' : h > 0 ? h + 'p' : 'فيديو')
+    + (vidIndex > 1 ? ' · فيديو ' + vidIndex : '');
+  const q = quality(label, dim, vurl, 'mp4', 0);
+  if (bitrate > 0 && durationSec > 0) q.size = Math.floor(bitrate / 8) * durationSec;
+  return q;
+}
+function xFinish(info) {
+  if (info.qualities.length) {
+    info.audio = quality('الصوت', 'استخراج من المقطع', info.qualities[info.qualities.length - 1].url, 'm4a', 3);
+  }
+  return info;
+}
+async function fetchXSyndication(id, url) {
   const api = 'https://cdn.syndication.twimg.com/tweet-result?id=' + id + '&lang=ar&token=' + xToken(id);
-  let j;
-  try { j = await httpJson(api); }
-  catch (e) { throw new Error('تعذر جلب منشور X. يمكن الحساب محمي أو المنشور محذوف. (' + e.message + ')'); }
-  const info = {
-    platform: 'X', sourceUrl: url, title: j.text || '', thumb: null,
-    durationSec: -1, qualities: [], audio: null, note: null,
-  };
+  const j = await httpJson(api);
+  const info = { platform: 'X', sourceUrl: url, title: j.text || '', thumb: null, durationSec: -1, qualities: [], audio: null, note: null };
   const media = j.mediaDetails;
   if (!media) throw new Error('المنشور ما فيه فيديو');
   let vidIndex = 0;
@@ -205,22 +215,74 @@ async function fetchX(url) {
     const qs = [];
     for (const v of vi.variants || []) {
       if (v.content_type !== 'video/mp4') continue;
-      const dm = /\/(\d+)x(\d+)\//.exec(v.url || '');
-      const dim = dm ? dm[1] + '×' + dm[2] : '';
-      const h = dm ? parseInt(dm[2], 10) : 0;
-      const label = (h >= 2160 ? '4K' : h >= 1440 ? '1440p' : h >= 1080 ? '1080p' : h >= 720 ? '720p' : h >= 480 ? '480p' : h + 'p')
-        + (vidIndex > 1 ? ' · فيديو ' + vidIndex : '');
-      const q = quality(label, dim, v.url, 'mp4', 0);
-      if (v.bitrate > 0 && info.durationSec > 0) q.size = Math.floor(v.bitrate / 8) * info.durationSec;
-      qs.push(q);
+      qs.push(xQuality(v.url, v.bitrate || 0, info.durationSec, vidIndex));
     }
     qs.sort((a, b) => b.size - a.size);
     info.qualities.push(...qs);
   }
-  if (info.qualities.length) {
-    info.audio = quality('الصوت', 'استخراج من المقطع', info.qualities[info.qualities.length - 1].url, 'm4a', 3);
+  if (!info.qualities.length) throw new Error('المنشور ما فيه فيديو');
+  return xFinish(info);
+}
+async function fetchXFx(user, id, url) {
+  const j = await httpJson('https://api.fxtwitter.com/' + user + '/status/' + id);
+  const t = j && j.tweet;
+  if (!t) throw new Error('fxTwitter: ' + ((j && j.message) || 'لا توجد بيانات'));
+  const info = { platform: 'X', sourceUrl: url, title: t.text || '', thumb: null, durationSec: -1, qualities: [], audio: null, note: null };
+  const vids = (t.media && (t.media.videos || (t.media.all || []).filter((m) => m.type === 'video'))) || [];
+  let vidIndex = 0;
+  for (const m of vids) {
+    vidIndex++;
+    if (!info.thumb) info.thumb = m.thumbnail_url || null;
+    if (info.durationSec < 0 && m.duration) info.durationSec = Math.floor(m.duration);
+    const qs = [];
+    for (const f of m.formats || []) {
+      if (f.container !== 'mp4' || !f.url) continue;
+      qs.push(xQuality(f.url, f.bitrate || 0, info.durationSec, vidIndex));
+    }
+    if (!qs.length && m.url) qs.push(xQuality(m.url, 0, info.durationSec, vidIndex));
+    qs.sort((a, b) => b.size - a.size);
+    info.qualities.push(...qs);
   }
-  return info;
+  if (!info.qualities.length) throw new Error('المنشور ما فيه فيديو');
+  return xFinish(info);
+}
+async function fetchXVx(user, id, url) {
+  const j = await httpJson('https://api.vxtwitter.com/' + user + '/status/' + id);
+  const info = { platform: 'X', sourceUrl: url, title: j.text || '', thumb: null, durationSec: -1, qualities: [], audio: null, note: null };
+  let vidIndex = 0;
+  for (const m of j.media_extended || []) {
+    if (m.type !== 'video' && m.type !== 'gif') continue;
+    vidIndex++;
+    if (!info.thumb) info.thumb = m.thumbnail_url || null;
+    if (info.durationSec < 0 && m.duration_millis) info.durationSec = Math.floor(m.duration_millis / 1000);
+    if (m.url) info.qualities.push(xQuality(m.url, 0, info.durationSec, vidIndex));
+  }
+  if (!info.qualities.length) throw new Error('المنشور ما فيه فيديو');
+  return xFinish(info);
+}
+async function fetchX(url) {
+  let target = url;
+  let m = /([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d+)/.exec(target);
+  if (!m) { // shortened / redirected link: resolve once and retry
+    target = await resolveRedirect(url);
+    m = /([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d+)/.exec(target);
+  }
+  if (!m) throw new Error('ما لقيت رقم المنشور في رابط X');
+  const user = m[1], id = m[2];
+  const errors = [];
+  for (const attempt of [
+    () => fetchXSyndication(id, url),
+    () => fetchXFx(user, id, url),
+    () => fetchXVx(user, id, url),
+  ]) {
+    try { return await attempt(); }
+    catch (e) { errors.push(e.message || String(e)); }
+  }
+  const joined = errors.join(' | ');
+  if (/ما فيه فيديو/.test(joined)) throw new Error('المنشور ما فيه فيديو قابل للتحميل.');
+  if (/404|not found|NOT_FOUND/i.test(joined)) throw new Error('منشور X غير موجود أو محذوف، أو الحساب محمي.');
+  if (/429|rate/i.test(joined)) throw new Error('X حدّد الطلبات مؤقتًا. جرّب بعد شوي.');
+  throw new Error('تعذر جلب منشور X من كل المسارات. يمكن الحساب محمي أو صار عطل مؤقت، جرّب بعد شوي.');
 }
 
 // ---------- YouTube (InnerTube VISIONOS + visitorData, mux locally) ----------
