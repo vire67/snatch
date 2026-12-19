@@ -6,6 +6,11 @@
   العامة، فأضفنا مسارين احتياطيين (fxTwitter ثم vxTwitter) يستخرجان كل
   جودات mp4 المتاحة مع العنوان والصورة المصغرة، في أندرويد وويندوز ولينكس.
 - رسائل خطأ أوضح تفرق بين منشور محذوف/حساب محمي وحد مؤقت وفشل المسارات.
+- اكتشاف HLS كامل من X: إذا خزّن X نسخة أعلى من سلم mp4 (مثل 1080p
+  الحقيقية لبعض مقاطع Premium بينما mp4 يقف عند 720p) تظهر في الجودات
+  وتُحمّل وتُدمج مع صوتها بدون إعادة ضغط. وإذا كان مصدر المقطع أكبر مما
+  خزّنه X (مثل مصدر 1440p مخزّن بحد أقصى 720p) يوضح التطبيق ذلك صراحة:
+  المعروض أعلى ما عند X فعليًا، ولا توجد نسخة أعلى عنده.
 - الملفات: APK شامل واحد + ويندوز ZIP + لينكس tar.gz + SHA256SUMS.txt،
   والتحديث من داخل التطبيق كالمعتاد.
 
@@ -18,6 +23,12 @@
   mp4 quality with title and thumbnail on Android, Windows, and Linux.
 - Clearer errors distinguishing deleted/protected posts, rate limits, and
   path failures.
+- Full X HLS discovery: when X stores a variant above the mp4 ladder
+  (e.g. real 1080p for some Premium uploads while mp4 caps at 720p), it
+  shows up in the quality list and downloads merged with its audio, no
+  re-encode. When the upload source is bigger than what X stored (e.g. a
+  1440p source kept at max 720p), the app says so plainly: what you see is
+  the highest copy X actually has.
 - Assets: one universal APK + Windows ZIP + Linux tar.gz + SHA256SUMS.txt,
   with in-app self-update as before.
 

@@ -20,7 +20,8 @@ TikTok وInstagram وX وYouTube بأعلى جودة وبدون علامة ما�
 - لصق رابط مع كشف منصة تلقائي، وسحب وإفلات روابط وملفات في النافذة.
 - جلب وعرض الصورة والعنوان والمدة والجودات الحقيقية بأحجامها.
   - TikTok: نسخة HD نظيفة بدون علامة مائية (tikwm).
-  - X: نسخ mp4 الأصلية (syndication API).
+  - X: نسخ mp4 الأصلية (syndication ثم fxTwitter ثم vxTwitter) + اكتشاف
+    HLS لنسخ أعلى من سلم mp4 متى وُجدت (مثل 1080p)، مع توضيح حد X.
   - YouTube: جودات حتى 2160p (InnerTube VISIONOS + visitorData)،
     ودمج الصوت والفيديو على جهازك بـ ffmpeg بدون إعادة ضغط.
   - Instagram: بيانات oEmbed + خوادم Cobalt المجتمعية.

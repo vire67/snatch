@@ -64,6 +64,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -117,7 +118,8 @@ public class MainActivity extends Activity {
     static class Quality {
         String label, detail, url, audioUrl, ext, mime;
         long size = -1;
-        int kind; // 0 direct, 1 mux video+audio, 2 audio direct, 3 audio extract from video, 4 cobalt audio
+        int height = 0; // short side (720 for 1280x720), for sorting/notes
+        int kind; // 0 direct, 1 mux video+audio, 2 audio direct, 3 audio extract from video, 4 cobalt audio, 5 HLS fMP4 video+audio playlists
         Quality(String label, String detail, String url, String ext, String mime, int kind) {
             this.label = label; this.detail = detail; this.url = url; this.ext = ext; this.mime = mime; this.kind = kind;
         }
@@ -1604,7 +1606,25 @@ public class MainActivity extends Activity {
     File downloadQualityToTemp(Quality q, MediaInfo info, AudioEngine.Progress prog) throws Exception {
         ProgressCb cb = (done, total, stage) -> { if (prog != null) prog.on(done, total, stage); };
         long t = System.currentTimeMillis();
-        if (q.kind == 1) {
+        if (q.kind == 5 && "m4a".equals(q.ext)) {
+            File f = new File(getCacheDir(), "sepaud_" + t + ".m4a");
+            downloadHlsToFile(q.audioUrl != null ? q.audioUrl : q.url, f,
+                    (d, tt, st) -> cb.on(d, tt, "أحمّل الصوت (HLS)"));
+            return f;
+        } else if (q.kind == 5) {
+            File v = new File(getCacheDir(), "sepv_" + t + ".mp4");
+            File a = new File(getCacheDir(), "sepa_" + t + ".m4a");
+            File out = new File(getCacheDir(), "sepmux_" + t + "." + q.ext);
+            try {
+                downloadHlsToFile(q.url, v, (d, tt, st) -> cb.on(d, tt, "أحمّل الفيديو (HLS)"));
+                if (q.audioUrl != null) {
+                    downloadHlsToFile(q.audioUrl, a, (d, tt, st) -> cb.on(d, tt, "أحمّل الصوت (HLS)"));
+                    mux(v, a, out, q.ext);
+                    return out;
+                }
+                return v;
+            } finally { if (q.audioUrl != null) v.delete(); a.delete(); }
+        } else if (q.kind == 1) {
             File v = new File(getCacheDir(), "sepv_" + t + ".mp4");
             File a = new File(getCacheDir(), "sepa_" + t + ".m4a");
             File out = new File(getCacheDir(), "sepmux_" + t + "." + q.ext);
@@ -1881,7 +1901,28 @@ public class MainActivity extends Activity {
                 String base = safeName(info.platform + "-" + (info.title == null ? "video" : info.title));
                 if (base.length() > 60) base = base.substring(0, 60);
                 String fileName;
-                if (q.kind == 1) { // mux
+                if (q.kind == 5 && "m4a".equals(q.ext)) { // audio-only from HLS audio playlist
+                    tmp1 = new File(getCacheDir(), "aud_" + System.currentTimeMillis() + ".m4a");
+                    downloadHlsToFile(q.audioUrl != null ? q.audioUrl : q.url, tmp1,
+                            (d, t, st) -> cb.on(d, t, "أحمّل الصوت (HLS)"));
+                    fileName = base + ".m4a";
+                    saveToMediaStore(tmp1, fileName, "audio/mp4", false);
+                } else if (q.kind == 5) { // HLS fMP4 segments + mux, no re-encode
+                    tmp1 = new File(getCacheDir(), "v_" + System.currentTimeMillis() + ".mp4");
+                    downloadHlsToFile(q.url, tmp1, (d, t, st) -> cb.on(d, t, "أحمّل الفيديو (HLS)"));
+                    if (q.audioUrl != null) {
+                        tmp2 = new File(getCacheDir(), "a_" + System.currentTimeMillis() + ".m4a");
+                        downloadHlsToFile(q.audioUrl, tmp2, (d, t, st) -> cb.on(d, t, "أحمّل الصوت (HLS)"));
+                        setStatus("أدمج الصوت مع الفيديو في ملف واحد…");
+                        outFile = new File(getCacheDir(), "out_" + System.currentTimeMillis() + "." + q.ext);
+                        mux(tmp1, tmp2, outFile, q.ext);
+                        fileName = base + "." + q.ext;
+                        saveToMediaStore(outFile, fileName, q.mime, true);
+                    } else {
+                        fileName = base + "." + q.ext;
+                        saveToMediaStore(tmp1, fileName, q.mime, true);
+                    }
+                } else if (q.kind == 1) { // mux
                     tmp1 = new File(getCacheDir(), "v_" + System.currentTimeMillis() + ".mp4");
                     tmp2 = new File(getCacheDir(), "a_" + System.currentTimeMillis() + ".m4a");
                     downloadToFile(q.url, tmp1, (d, t, s) -> cb.on(d, t, "أحمّل الفيديو"));
@@ -1913,7 +1954,7 @@ public class MainActivity extends Activity {
                     fileName = base + "." + q.ext;
                     saveToMediaStore(tmp1, fileName, q.mime, isVideo);
                 }
-                setBusy(false, "تم التحميل وحُفظ في " + (q.kind == 0 || q.kind == 1 ? "المعرض" : "الموسيقى") + ": " + fileName);
+                setBusy(false, "تم التحميل وحُفظ في " + (q.kind == 0 || q.kind == 1 || (q.kind == 5 && !"m4a".equals(q.ext)) ? "المعرض" : "الموسيقى") + ": " + fileName);
                 runOnUiThread(() -> toast("تم التحميل ✓"));
             } catch (Exception e) {
                 setBusy(false, "تعذر التحميل: " + friendly(e));
@@ -1945,6 +1986,58 @@ public class MainActivity extends Activity {
             cb.on(done, total, "");
             if (done == 0) throw new Exception("وصل ملف فاضي من المصدر");
         } finally { c.disconnect(); }
+    }
+
+    // Download an HLS media playlist (fMP4: EXT-X-MAP init segment, then
+    // .m4s segments in order) into one concatenated file that MediaExtractor
+    // can read for mux(). Each segment is retried a few times on flaky nets.
+    void downloadHlsToFile(String playlistUrl, File dest, ProgressCb cb) throws Exception {
+        String text = httpGet(playlistUrl, null);
+        List<String> parts = new ArrayList<>();
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.startsWith("#EXT-X-MAP:")) {
+                Map<String, String> a = hlsAttrs(line.substring("#EXT-X-MAP:".length()));
+                if (a.get("URI") != null) parts.add(new URL(new URL(playlistUrl), a.get("URI")).toString());
+            } else if (!line.isEmpty() && !line.startsWith("#")) {
+                parts.add(new URL(new URL(playlistUrl), line).toString());
+            }
+        }
+        if (parts.isEmpty()) throw new Exception("قائمة HLS فاضية من X");
+        long done = 0;
+        try (OutputStream out = new FileOutputStream(dest)) {
+            for (int i = 0; i < parts.size(); i++) {
+                byte[] seg = null; Exception last = null;
+                for (int attempt = 0; attempt < 4 && seg == null; attempt++) {
+                    try { seg = httpGetBytes(parts.get(i)); }
+                    catch (Exception e) {
+                        last = e;
+                        try { Thread.sleep(1000L * (attempt + 1)); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); throw ie; }
+                    }
+                }
+                if (seg == null) throw last != null ? last : new Exception("تعذر تحميل مقطع HLS");
+                out.write(seg); done += seg.length;
+                cb.on(done, done * parts.size() / (i + 1), "");
+            }
+        }
+        if (done == 0) throw new Exception("وصل بث HLS فاضي من X");
+    }
+    byte[] httpGetBytes(String url) throws Exception {
+        HttpURLConnection c = open(url, null);
+        int code = c.getResponseCode();
+        if (code >= 400) { c.disconnect(); throw new Exception("HTTP " + code + " من مقطع HLS"); }
+        try (InputStream in = c.getInputStream(); ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[65536]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            if (bos.size() == 0) throw new Exception("مقطع HLS فاضي");
+            return bos.toByteArray();
+        } finally { c.disconnect(); }
+    }
+    static Map<String, String> hlsAttrs(String s) {
+        Map<String, String> o = new LinkedHashMap<>();
+        Matcher m = Pattern.compile("([A-Z0-9-]+)=(\"[^\"]*\"|[^,]*)").matcher(s);
+        while (m.find()) o.put(m.group(1), m.group(2).replaceAll("^\"|\"$", ""));
+        return o;
     }
 
     void saveToMediaStore(File src, String name, String mime, boolean isVideo) throws Exception {
@@ -2028,7 +2121,7 @@ public class MainActivity extends Activity {
         muxer.stop(); muxer.release(); ex.release();
     }
     void copyTrack(MediaExtractor ex, MediaMuxer muxer, int outTrack) {
-        ByteBuffer buf = ByteBuffer.allocate(1024 * 1024);
+        ByteBuffer buf = ByteBuffer.allocate(8 * 1024 * 1024);
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         while (true) {
             int size = ex.readSampleData(buf, 0);
@@ -2165,6 +2258,10 @@ public class MainActivity extends Activity {
         }
         return sb.toString().replaceAll("0+|\\.", "");
     }
+    static String xLabel(int h, int vidIndex) {
+        return (h >= 2160 ? "4K" : h >= 1440 ? "1440p" : h >= 1080 ? "1080p" : h >= 720 ? "720p" : h >= 480 ? "480p" : h > 0 ? h + "p" : "فيديو")
+                + (vidIndex > 1 ? " · فيديو " + vidIndex : "");
+    }
     Quality xQuality(String vurl, long bitrate, long durationSec, int vidIndex) {
         Matcher dm = Pattern.compile("/(\\d+)x(\\d+)/").matcher(vurl);
         String dim = ""; int h = 0;
@@ -2172,16 +2269,91 @@ public class MainActivity extends Activity {
             dim = dm.group(1) + "×" + dm.group(2);
             h = Math.min(Integer.parseInt(dm.group(1)), Integer.parseInt(dm.group(2)));
         }
-        String label = (h >= 2160 ? "4K" : h >= 1440 ? "1440p" : h >= 1080 ? "1080p" : h >= 720 ? "720p" : h >= 480 ? "480p" : h > 0 ? h + "p" : "فيديو")
-                + (vidIndex > 1 ? " · فيديو " + vidIndex : "");
-        Quality q = new Quality(label, dim, vurl, "mp4", "video/mp4", 0);
+        Quality q = new Quality(xLabel(h, vidIndex), dim, vurl, "mp4", "video/mp4", 0);
+        q.height = h;
         if (bitrate > 0 && durationSec > 0) q.size = bitrate / 8 * durationSec;
         return q;
     }
+    // X stores some clips (Premium uploads) only as HLS above the mp4
+    // ladder: mp4 variants cap at 720p while the master playlist may carry
+    // a real 1080p fMP4 variant + separate audio. Surface it (kind=5) only
+    // when it truly beats the best mp4 of the same video. Any failure here
+    // just leaves the mp4 ladder as-is.
+    Quality xHlsQuality(String masterUrl, int maxMp4Short, long durationSec, int vidIndex) {
+        try {
+            String text = httpGet(masterUrl, null);
+            String[] lines = text.split("\\r?\\n");
+            int bestW = 0, bestH = 0, bestShort = 0; long bestBw = 0; String bestUrl = null;
+            String bestAudioUrl = null; long bestAudioBr = -1;
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i].trim();
+                if (line.startsWith("#EXT-X-MEDIA:")) {
+                    Map<String, String> a = hlsAttrs(line.substring("#EXT-X-MEDIA:".length()));
+                    if ("AUDIO".equals(a.get("TYPE")) && a.get("URI") != null) {
+                        long br = 0;
+                        Matcher bm = Pattern.compile("(\\d{4,})").matcher(a.getOrDefault("GROUP-ID", ""));
+                        if (bm.find()) br = Long.parseLong(bm.group(1));
+                        if (br > bestAudioBr) {
+                            bestAudioBr = br;
+                            bestAudioUrl = new URL(new URL(masterUrl), a.get("URI")).toString();
+                        }
+                    }
+                } else if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                    Map<String, String> a = hlsAttrs(line.substring("#EXT-X-STREAM-INF:".length()));
+                    String uri = null;
+                    for (int k = i + 1; k < lines.length; k++) {
+                        String t = lines[k].trim();
+                        if (t.isEmpty()) continue;
+                        if (!t.startsWith("#")) uri = t;
+                        break;
+                    }
+                    if (uri == null) continue;
+                    Matcher rm = Pattern.compile("(\\d+)x(\\d+)").matcher(a.getOrDefault("RESOLUTION", ""));
+                    int w = 0, h = 0;
+                    if (rm.find()) { w = Integer.parseInt(rm.group(1)); h = Integer.parseInt(rm.group(2)); }
+                    int sh = Math.min(w, h);
+                    long bw = 0;
+                    try { bw = Long.parseLong(a.getOrDefault("AVERAGE-BANDWIDTH", a.getOrDefault("BANDWIDTH", "0"))); }
+                    catch (Exception ignored) {}
+                    if (sh > bestShort || (sh == bestShort && bw > bestBw)) {
+                        bestShort = sh; bestW = w; bestH = h; bestBw = bw;
+                        bestUrl = new URL(new URL(masterUrl), uri).toString();
+                    }
+                }
+            }
+            if (bestUrl == null || bestShort == 0 || bestShort <= maxMp4Short) return null;
+            Quality q = new Quality(xLabel(bestShort, vidIndex),
+                    bestW + "×" + bestH + " · HLS", bestUrl, "mp4", "video/mp4", 5);
+            q.height = bestShort;
+            q.audioUrl = bestAudioUrl;
+            if (bestBw > 0 && durationSec > 0) q.size = bestBw / 8 * durationSec;
+            return q;
+        } catch (Exception e) { return null; }
+    }
+    static void xSort(List<Quality> qs) {
+        Collections.sort(qs, (a, b) -> a.height != b.height
+                ? Integer.compare(b.height, a.height) : Long.compare(b.size, a.size));
+    }
+    // Honest note when the upload source is bigger than anything X stored:
+    // e.g. a 2560x1440 source that X only keeps at 1280x720.
+    void xSourceNote(MediaInfo info, int srcW, int srcH, List<Quality> qs) {
+        if (srcW <= 0 || srcH <= 0 || qs.isEmpty()) return;
+        Quality best = qs.get(0);
+        if (Math.min(srcW, srcH) <= best.height) return;
+        String dim = best.detail == null ? "" : best.detail.split(" ")[0];
+        info.note = "مصدر المقطع " + srcW + "×" + srcH + "، لكن X خزّنه بحد أقصى "
+                + (dim.isEmpty() ? best.label : dim) + " (" + best.label + ") — المعروض أعلى نسخة عند X فعليًا، "
+                + "ولا توجد نسخة " + Math.min(srcW, srcH) + "p عند X لهذا المقطع.";
+    }
     MediaInfo xFinish(MediaInfo info) {
-        if (!info.qualities.isEmpty()) {
-            info.audio = new Quality("الصوت", "استخراج من المقطع",
-                    info.qualities.get(info.qualities.size() - 1).url, "m4a", "audio/mp4", 3);
+        Quality smallestMp4 = null;
+        for (Quality q : info.qualities) if (q.kind == 0) smallestMp4 = q;
+        if (smallestMp4 != null) {
+            info.audio = new Quality("الصوت", "استخراج من المقطع", smallestMp4.url, "m4a", "audio/mp4", 3);
+        } else if (!info.qualities.isEmpty() && info.qualities.get(0).kind == 5
+                && info.qualities.get(0).audioUrl != null) {
+            info.audio = new Quality("الصوت", "من بث HLS", info.qualities.get(0).url, "m4a", "audio/mp4", 5);
+            info.audio.audioUrl = info.qualities.get(0).audioUrl;
         }
         return info;
     }
@@ -2204,12 +2376,24 @@ public class MainActivity extends Activity {
             JSONArray variants = vi.optJSONArray("variants");
             if (variants == null) continue;
             List<Quality> qs = new ArrayList<>();
+            List<String> masters = new ArrayList<>();
             for (int k = 0; k < variants.length(); k++) {
                 JSONObject v = variants.getJSONObject(k);
-                if (!"video/mp4".equals(v.optString("content_type"))) continue;
-                qs.add(xQuality(v.optString("url"), v.optLong("bitrate", 0), info.durationSec, vidIndex));
+                if ("video/mp4".equals(v.optString("content_type")))
+                    qs.add(xQuality(v.optString("url"), v.optLong("bitrate", 0), info.durationSec, vidIndex));
+                else if ("application/x-mpegURL".equals(v.optString("content_type"))
+                        && !v.optString("url").isEmpty()) masters.add(v.optString("url"));
             }
-            Collections.sort(qs, (a, b) -> Long.compare(b.size, a.size));
+            int maxMp4 = 0;
+            for (Quality q : qs) maxMp4 = Math.max(maxMp4, q.height);
+            for (String master : masters) {
+                Quality hq = xHlsQuality(master, maxMp4, info.durationSec, vidIndex);
+                if (hq != null) qs.add(hq);
+            }
+            xSort(qs);
+            JSONObject oi = md.optJSONObject("original_info");
+            xSourceNote(info, oi != null ? oi.optInt("width", 0) : md.optInt("width", 0),
+                    oi != null ? oi.optInt("height", 0) : md.optInt("height", 0), qs);
             info.qualities.addAll(qs);
         }
         if (info.qualities.isEmpty()) throw new Exception("المنشور ما فيه فيديو");
@@ -2241,14 +2425,32 @@ public class MainActivity extends Activity {
                 info.durationSec = (long) m.optDouble("duration");
             JSONArray formats = m.optJSONArray("formats");
             List<Quality> qs = new ArrayList<>();
+            List<String> masters = new ArrayList<>();
             if (formats != null) for (int k = 0; k < formats.length(); k++) {
                 JSONObject f = formats.getJSONObject(k);
-                if (!"mp4".equals(f.optString("container")) || f.optString("url").isEmpty()) continue;
-                qs.add(xQuality(f.optString("url"), f.optLong("bitrate", 0), info.durationSec, vidIndex));
+                if (f.optString("url").isEmpty()) continue;
+                if ("mp4".equals(f.optString("container")))
+                    qs.add(xQuality(f.optString("url"), f.optLong("bitrate", 0), info.durationSec, vidIndex));
+                else if ("m3u8".equals(f.optString("container")) || f.optString("url").contains(".m3u8"))
+                    masters.add(f.optString("url"));
             }
-            if (qs.isEmpty() && !m.optString("url").isEmpty())
+            JSONArray variants = m.optJSONArray("variants");
+            if (variants != null) for (int k = 0; k < variants.length(); k++) {
+                JSONObject v = variants.getJSONObject(k);
+                if ("application/x-mpegURL".equals(v.optString("content_type"))
+                        && !v.optString("url").isEmpty() && !masters.contains(v.optString("url")))
+                    masters.add(v.optString("url"));
+            }
+            if (qs.isEmpty() && !m.optString("url").isEmpty() && !m.optString("url").contains(".m3u8"))
                 qs.add(xQuality(m.optString("url"), 0, info.durationSec, vidIndex));
-            Collections.sort(qs, (a, b) -> Long.compare(b.size, a.size));
+            int maxMp4 = 0;
+            for (Quality q : qs) maxMp4 = Math.max(maxMp4, q.height);
+            for (String master : masters) {
+                Quality hq = xHlsQuality(master, maxMp4, info.durationSec, vidIndex);
+                if (hq != null) qs.add(hq);
+            }
+            xSort(qs);
+            xSourceNote(info, m.optInt("width", 0), m.optInt("height", 0), qs);
             info.qualities.addAll(qs);
         }
         if (info.qualities.isEmpty()) throw new Exception("المنشور ما فيه فيديو");

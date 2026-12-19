@@ -23,7 +23,8 @@ const COBALT_INSTANCES = [
 ];
 
 // kind: 0 direct video, 1 mux video+audio, 2 audio direct,
-//       3 audio extract from video, 4 cobalt audio
+//       3 audio extract from video, 4 cobalt audio,
+//       5 HLS (fMP4 video playlist + separate audio playlist, ffmpeg -c copy)
 function quality(label, detail, url, ext, kind, extra) {
   return Object.assign({ label, detail: detail || '', url, ext, kind, size: -1, audioUrl: null }, extra || {});
 }
@@ -157,6 +158,66 @@ async function downloadToFile(url, dest, onProgress, signal) {
   return done;
 }
 
+
+// Download an HLS media playlist (fMP4: EXT-X-MAP init + .m4s segments)
+// into one concatenated file, in order, with byte progress + cancellation.
+async function downloadHlsToFile(playlistUrl, dest, onProgress, signal) {
+  const text = await httpText(playlistUrl, { signal });
+  const parts = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('#EXT-X-MAP:')) {
+      const a = hlsAttrs(line.slice('#EXT-X-MAP:'.length));
+      if (a.URI) parts.push(new URL(a.URI, playlistUrl).toString());
+    } else if (line && !line.startsWith('#')) {
+      parts.push(new URL(line, playlistUrl).toString());
+    }
+  }
+  if (!parts.length) throw new Error('قائمة HLS فاضية من X');
+  const out = fs.createWriteStream(dest);
+  let done = 0, finished = 0;
+  const fetchPart = async (u) => {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (signal && signal.aborted) throw new Error('CANCELLED');
+      try {
+        const { res, code } = await request(u, { signal, timeout: 180000 });
+        if (code >= 400) { res.resume(); throw new Error('HTTP ' + code + ' من مقطع HLS'); }
+        const chunks = [];
+        for await (const c of res) chunks.push(c);
+        const buf = Buffer.concat(chunks);
+        if (!buf.length) throw new Error('مقطع HLS فاضي');
+        return buf;
+      } catch (e) {
+        if (signal && signal.aborted) throw new Error('CANCELLED');
+        lastErr = e;
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      }
+    }
+    throw lastErr;
+  };
+  try {
+    const CONC = 4;
+    for (let i = 0; i < parts.length; i += CONC) {
+      if (signal && signal.aborted) throw new Error('CANCELLED');
+      const bufs = await Promise.all(parts.slice(i, i + CONC).map(fetchPart));
+      for (const b of bufs) {
+        if (!out.write(b)) await new Promise((r) => out.once('drain', r));
+        done += b.length; finished++;
+        if (onProgress) onProgress(done, Math.round(done * parts.length / finished));
+      }
+    }
+  } catch (e) {
+    out.destroy();
+    try { fs.unlinkSync(dest); } catch (_) {}
+    if (signal && signal.aborted) throw new Error('CANCELLED');
+    throw e;
+  }
+  await new Promise((resolve, reject) => { out.end(resolve); out.on('error', reject); });
+  if (done === 0) { try { fs.unlinkSync(dest); } catch (_) {} throw new Error('وصل بث HLS فاضي من X'); }
+  return done;
+}
+
 // ---------- TikTok (tikwm: clean HD without watermark) ----------
 async function fetchTikTok(url) {
   const resolved = await resolveRedirect(url);
@@ -183,19 +244,97 @@ async function fetchTikTok(url) {
 function xToken(id) {
   return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/0+|\./g, '');
 }
+function xLabel(h, vidIndex) {
+  return (h >= 2160 ? '4K' : h >= 1440 ? '1440p' : h >= 1080 ? '1080p' : h >= 720 ? '720p' : h >= 480 ? '480p' : h > 0 ? h + 'p' : 'فيديو')
+    + (vidIndex > 1 ? ' · فيديو ' + vidIndex : '');
+}
 function xQuality(vurl, bitrate, durationSec, vidIndex) {
   const dm = /\/(\d+)x(\d+)\//.exec(vurl || '');
   const dim = dm ? dm[1] + '×' + dm[2] : '';
   const h = dm ? Math.min(parseInt(dm[1], 10), parseInt(dm[2], 10)) : 0;
-  const label = (h >= 2160 ? '4K' : h >= 1440 ? '1440p' : h >= 1080 ? '1080p' : h >= 720 ? '720p' : h >= 480 ? '480p' : h > 0 ? h + 'p' : 'فيديو')
-    + (vidIndex > 1 ? ' · فيديو ' + vidIndex : '');
-  const q = quality(label, dim, vurl, 'mp4', 0);
+  const q = quality(xLabel(h, vidIndex), dim, vurl, 'mp4', 0, { height: h });
   if (bitrate > 0 && durationSec > 0) q.size = Math.floor(bitrate / 8) * durationSec;
   return q;
 }
+// ---------- X HLS discovery ----------
+// X stores some clips (Premium uploads) only as HLS above the mp4 ladder:
+// mp4 variants cap at 720p while the master playlist may carry a real
+// 1080p fMP4 variant + separate audio. Parse the master and surface that
+// variant (kind=5) only when it truly beats the best mp4 of the same video.
+function hlsAttrs(s) {
+  const o = {}; const re = /([A-Z0-9-]+)=("[^"]*"|[^,]*)/g; let m;
+  while ((m = re.exec(s))) o[m[1]] = m[2].replace(/^"|"$/g, '');
+  return o;
+}
+function parseHlsMaster(text, baseUrl) {
+  const streams = [], audios = [];
+  const lines = String(text || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (line.startsWith('#EXT-X-MEDIA:')) {
+      const a = hlsAttrs(line.slice('#EXT-X-MEDIA:'.length));
+      if (a.TYPE === 'AUDIO' && a.URI) {
+        const bm = /(\d{4,})/.exec(a['GROUP-ID'] || '') || /\/(\d{4,})\//.exec(a.URI);
+        audios.push({ group: a['GROUP-ID'] || '', bitrate: bm ? parseInt(bm[1], 10) : 0,
+          url: new URL(a.URI, baseUrl).toString() });
+      }
+    } else if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      const a = hlsAttrs(line.slice('#EXT-X-STREAM-INF:'.length));
+      let uri = '';
+      for (let k = i + 1; k < lines.length; k++) {
+        const t = lines[k].trim();
+        if (!t) continue;
+        if (!t.startsWith('#')) uri = t;
+        break;
+      }
+      if (!uri) continue;
+      const rm = /(\d+)x(\d+)/.exec(a.RESOLUTION || '');
+      const w = rm ? parseInt(rm[1], 10) : 0, h = rm ? parseInt(rm[2], 10) : 0;
+      streams.push({ width: w, height: h, short: Math.min(w, h),
+        bandwidth: parseInt(a['AVERAGE-BANDWIDTH'] || a.BANDWIDTH || '0', 10) || 0,
+        audioGroup: a.AUDIO || '', url: new URL(uri, baseUrl).toString() });
+    }
+  }
+  return { streams, audios };
+}
+async function xHlsQuality(masterUrl, maxMp4Short, durationSec, vidIndex) {
+  try {
+    const { streams, audios } = parseHlsMaster(await httpText(masterUrl), masterUrl);
+    if (!streams.length) return null;
+    streams.sort((a, b) => b.short - a.short || b.bandwidth - a.bandwidth);
+    const best = streams[0];
+    if (!best.short || best.short <= maxMp4Short) return null;
+    audios.sort((a, b) => b.bitrate - a.bitrate);
+    const q = quality(xLabel(best.short, vidIndex),
+      best.width + '×' + best.height + ' · HLS', best.url, 'mp4', 5,
+      { audioUrl: audios.length ? audios[0].url : null, height: best.short });
+    if (best.bandwidth > 0 && durationSec > 0)
+      q.size = Math.round(best.bandwidth / 8 * durationSec);
+    return q;
+  } catch (e) { return null; } // HLS is a bonus path; mp4 ladder still works
+}
+function xSort(qs) { qs.sort((a, b) => (b.height || 0) - (a.height || 0) || b.size - a.size); }
+// Honest note when the upload source is bigger than anything X stored:
+// e.g. a 2560x1440 source that X only keeps at 1280x720 — say so plainly
+// instead of implying a 1440p copy exists somewhere.
+function xSourceNote(info, srcW, srcH, qs) {
+  if (!srcW || !srcH || !qs.length) return;
+  const best = qs[0];
+  if (Math.min(srcW, srcH) <= (best.height || 0)) return;
+  const dim = (best.detail || '').split(' ')[0];
+  info.note = 'مصدر المقطع ' + srcW + '×' + srcH + '، لكن X خزّنه بحد أقصى '
+    + (dim || best.label) + ' (' + best.label + ') — المعروض أعلى نسخة عند X فعليًا، '
+    + 'ولا توجد نسخة ' + Math.min(srcW, srcH) + 'p عند X لهذا المقطع.';
+}
 function xFinish(info) {
   if (info.qualities.length) {
-    info.audio = quality('الصوت', 'استخراج من المقطع', info.qualities[info.qualities.length - 1].url, 'm4a', 3);
+    const mp4s = info.qualities.filter((q) => q.kind === 0);
+    if (mp4s.length) {
+      info.audio = quality('الصوت', 'استخراج من المقطع', mp4s[mp4s.length - 1].url, 'm4a', 3);
+    } else if (info.qualities[0].kind === 5 && info.qualities[0].audioUrl) {
+      info.audio = quality('الصوت', 'من بث HLS', info.qualities[0].url, 'm4a', 5,
+        { audioUrl: info.qualities[0].audioUrl });
+    }
   }
   return info;
 }
@@ -212,12 +351,19 @@ async function fetchXSyndication(id, url) {
     vidIndex++;
     if (!info.thumb) info.thumb = md.media_url_https || null;
     if (info.durationSec < 0 && vi.duration_millis != null) info.durationSec = Math.floor(vi.duration_millis / 1000);
-    const qs = [];
+    const qs = []; const masters = [];
     for (const v of vi.variants || []) {
-      if (v.content_type !== 'video/mp4') continue;
-      qs.push(xQuality(v.url, v.bitrate || 0, info.durationSec, vidIndex));
+      if (v.content_type === 'video/mp4') qs.push(xQuality(v.url, v.bitrate || 0, info.durationSec, vidIndex));
+      else if (v.content_type === 'application/x-mpegURL' && v.url) masters.push(v.url);
     }
-    qs.sort((a, b) => b.size - a.size);
+    const maxMp4 = qs.reduce((mx, q) => Math.max(mx, q.height || 0), 0);
+    for (const master of masters) {
+      const hq = await xHlsQuality(master, maxMp4, info.durationSec, vidIndex);
+      if (hq) qs.push(hq);
+    }
+    xSort(qs);
+    const oi = md.original_info || {};
+    xSourceNote(info, oi.width || md.width, oi.height || md.height, qs);
     info.qualities.push(...qs);
   }
   if (!info.qualities.length) throw new Error('المنشور ما فيه فيديو');
@@ -234,13 +380,25 @@ async function fetchXFx(user, id, url) {
     vidIndex++;
     if (!info.thumb) info.thumb = m.thumbnail_url || null;
     if (info.durationSec < 0 && m.duration) info.durationSec = Math.floor(m.duration);
-    const qs = [];
+    const qs = []; const masters = [];
     for (const f of m.formats || []) {
-      if (f.container !== 'mp4' || !f.url) continue;
-      qs.push(xQuality(f.url, f.bitrate || 0, info.durationSec, vidIndex));
+      if (!f.url) continue;
+      if (f.container === 'mp4') qs.push(xQuality(f.url, f.bitrate || 0, info.durationSec, vidIndex));
+      else if (f.container === 'm3u8' || f.url.includes('.m3u8')) masters.push(f.url);
     }
-    if (!qs.length && m.url) qs.push(xQuality(m.url, 0, info.durationSec, vidIndex));
-    qs.sort((a, b) => b.size - a.size);
+    for (const v of m.variants || []) {
+      if (v.content_type === 'application/x-mpegURL' && v.url && !masters.includes(v.url))
+        masters.push(v.url);
+    }
+    if (!qs.length && m.url && !m.url.includes('.m3u8'))
+      qs.push(xQuality(m.url, 0, info.durationSec, vidIndex));
+    const maxMp4 = qs.reduce((mx, q) => Math.max(mx, q.height || 0), 0);
+    for (const master of masters) {
+      const hq = await xHlsQuality(master, maxMp4, info.durationSec, vidIndex);
+      if (hq) qs.push(hq);
+    }
+    xSort(qs);
+    xSourceNote(info, m.width, m.height, qs);
     info.qualities.push(...qs);
   }
   if (!info.qualities.length) throw new Error('المنشور ما فيه فيديو');
@@ -466,7 +624,14 @@ function runFfmpeg(ffmpegPath, args, opts) {
     const child = spawn(ffmpegPath, args, { windowsHide: true });
     let err = '';
     if (opts.onChild) opts.onChild(child);
-    child.stderr.on('data', (d) => { err += d.toString(); if (err.length > 20000) err = err.slice(-20000); });
+    child.stderr.on('data', (d) => {
+      const t = d.toString(); err += t; if (err.length > 20000) err = err.slice(-20000);
+      if (opts.onTime) {
+        const tm = /time=(\d+):(\d+):([\d.]+)/g; let mm, last = -1;
+        while ((mm = tm.exec(t))) last = (+mm[1]) * 3600 + (+mm[2]) * 60 + parseFloat(mm[3]);
+        if (last >= 0) opts.onTime(last);
+      }
+    });
     child.on('error', (e) => reject(new Error('تعذر تشغيل ffmpeg المضمّن: ' + e.message)));
     child.on('close', (code) => {
       if (opts.signal && opts.signal.aborted) reject(new Error('CANCELLED'));
@@ -499,7 +664,24 @@ async function downloadQuality(info, q, destDir, ffmpegPath, onProgress, signal)
       for (let i = 2; ; i++) { p = path.join(destDir, stem + ' (' + i + ')' + ext); if (!fs.existsSync(p)) return p; }
     };
 
-    if (q.kind === 1) { // mux video+audio, no re-encode
+    if (q.kind === 5 && q.ext === 'm4a') { // audio-only from an HLS audio playlist
+      outName = base + '.m4a'; outPath = unique(outName);
+      await downloadHlsToFile(q.audioUrl || q.url, outPath, prog('أحمّل الصوت من بث HLS'), signal);
+    } else if (q.kind === 5) { // HLS fMP4 video + separate audio, muxed with ffmpeg -c copy
+      const v = path.join(tmpDir, 'v.mp4'), a = path.join(tmpDir, 'a.m4a');
+      await downloadHlsToFile(q.url, v, prog('أحمّل الفيديو (HLS)'), signal);
+      outName = base + '.' + q.ext; outPath = unique(outName);
+      if (q.audioUrl) {
+        await downloadHlsToFile(q.audioUrl, a, prog('أحمّل الصوت (HLS)'), signal);
+        stage('أدمج الصوت مع الفيديو في ملف واحد…');
+        await runFfmpeg(ffmpegPath,
+          ['-y', '-i', v, '-i', a, '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', outPath], { signal });
+      } else {
+        fs.copyFileSync(v, outPath);
+      }
+      if (!fs.existsSync(outPath) || fs.statSync(outPath).size < 1024)
+        throw new Error('وصل ملف HLS فاضي أو ناقص من X. جرّب مرة ثانية.');
+    } else if (q.kind === 1) { // mux video+audio, no re-encode
       const v = path.join(tmpDir, 'v.' + q.ext), a = path.join(tmpDir, 'a.m4a');
       await downloadToFile(q.url, v, prog('أحمّل الفيديو'), signal);
       await downloadToFile(q.audioUrl, a, prog('أحمّل الصوت'), signal);
@@ -538,5 +720,5 @@ module.exports = {
   UA_MOBILE, COBALT_INSTANCES,
   extractUrl, detectPlatform, friendly, safeName, fmtSize,
   fetchMedia, fetchTikTok, fetchX, fetchYouTube, fetchInstagram, cobaltResolve,
-  downloadToFile, downloadQuality, runFfmpeg, httpText,
+  downloadToFile, downloadQuality, runFfmpeg, httpText, parseHlsMaster, xHlsQuality, downloadHlsToFile,
 };
