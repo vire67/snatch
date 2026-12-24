@@ -6,8 +6,8 @@ android {
         applicationId 'com.bksc.videodownloader'
         minSdk 24
         targetSdk 34
-        versionCode 6
-        versionName '0.0.2'
+        versionCode 7
+        versionName '0.0.3'
     }
     splits { abi { enable true; reset(); include 'arm64-v8a', 'armeabi-v7a', 'x86_64'; universalApk true } }
     buildTypes { release { minifyEnabled false } debug { minifyEnabled false } }

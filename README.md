@@ -8,7 +8,7 @@ Snatch your clip at the highest quality. An Arabic-first downloader for your own
 
 ## التنزيل — Download
 
-أحدث إصدار: **v0.0.2** من صفحة
+أحدث إصدار: **v0.0.3** من صفحة
 [Releases](https://github.com/vire67/snatch/releases).
 
 - **Android:** ملف APK شامل واحد يعمل على arm64 وarmeabi-v7a وx86_64

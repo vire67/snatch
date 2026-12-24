@@ -2519,8 +2519,9 @@ public class MainActivity extends Activity {
     MediaInfo fetchX(String url) throws Exception {
         Pattern pat = Pattern.compile("([A-Za-z0-9_]{1,15})/status(?:es)?/(\\d+)");
         Matcher m = pat.matcher(url);
-        if (!m.find()) m = pat.matcher(resolveRedirect(url));
-        if (!m.find()) throw new Exception("ما لقيت رقم المنشور في رابط X");
+        boolean found = m.find();
+        if (!found) { m = pat.matcher(resolveRedirect(url)); found = m.find(); }
+        if (!found) throw new Exception("ما لقيت رقم المنشور في رابط X");
         String user = m.group(1), id = m.group(2);
         StringBuilder errors = new StringBuilder();
         try { return fetchXSyndication(id, url); }

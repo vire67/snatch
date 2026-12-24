@@ -7,7 +7,7 @@ const engine = require('./engine');
 const sep = require('./separate');
 const updater = require('./updater');
 
-const VERSION = '0.0.2';
+const VERSION = '0.0.3';
 let win = null;
 let current = null;          // last fetched MediaInfo
 let job = null;              // AbortController of the running job

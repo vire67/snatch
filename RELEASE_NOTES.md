@@ -1,3 +1,23 @@
+# v0.0.3 — إصلاح رابط X / X link fix
+
+## بالعربية
+
+- إصلاح عيب في أندرويد كان يرفض كل روابط X برسالة «ما لقيت رقم المنشور»
+  رغم صحة الرابط، بسبب فحص نتيجة البحث في الرابط مرتين. الجلب يعمل الآن
+  بصيغ الروابط المعتادة (مع معاملات المشاركة و/video/1 وtwitter.com).
+- الملفات: APK شامل واحد + ويندوز ZIP + لينكس tar.gz + SHA256SUMS.txt،
+  والتحديث من داخل التطبيق كالمعتاد.
+
+تنبيه: أداة للمحتوى العام فقط، وأنت مسؤول عن حقوق ما تحمّله. بُني بالذكاء الاصطناعي.
+
+## English
+
+- Fixed an Android bug that rejected every X link with "post id not found"
+  despite a valid URL, caused by checking the URL match result twice.
+  Usual link forms work again (share parameters, /video/1, twitter.com).
+
+---
+
 # v0.0.2 — إصلاح جلب X / X fetch fix
 
 ## بالعربية
