@@ -2146,7 +2146,11 @@ public class MainActivity extends Activity {
         return c;
     }
     String httpGet(String url, Map<String, String> headers) throws Exception {
+        return httpGet(url, headers, 0);
+    }
+    String httpGet(String url, Map<String, String> headers, int timeoutMs) throws Exception {
         HttpURLConnection c = open(url, headers);
+        if (timeoutMs > 0) { c.setConnectTimeout(timeoutMs); c.setReadTimeout(timeoutMs); }
         int code = c.getResponseCode();
         InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
         String body = readAll(in);
@@ -2204,7 +2208,7 @@ public class MainActivity extends Activity {
     MediaInfo fetchTikTok(String url) throws Exception {
         String resolved = resolveRedirect(url);
         String api = "https://www.tikwm.com/api/?hd=1&url=" + URLEncoder.encode(resolved, "UTF-8");
-        JSONObject j = new JSONObject(httpGet(api, null));
+        JSONObject j = new JSONObject(httpGet(api, null, 30000));
         if (j.optInt("code", -1) != 0) throw new Exception("تيك توك: " + j.optString("msg", "تعذر جلب المقطع، يمكن خاص أو محذوف"));
         JSONObject d = j.getJSONObject("data");
         MediaInfo info = new MediaInfo();
@@ -2281,7 +2285,7 @@ public class MainActivity extends Activity {
     // just leaves the mp4 ladder as-is.
     Quality xHlsQuality(String masterUrl, int maxMp4Short, long durationSec, int vidIndex) {
         try {
-            String text = httpGet(masterUrl, null);
+            String text = httpGet(masterUrl, null, 10000);
             String[] lines = text.split("\\r?\\n");
             int bestW = 0, bestH = 0, bestShort = 0; long bestBw = 0; String bestUrl = null;
             String bestAudioUrl = null; long bestAudioBr = -1;
@@ -2359,7 +2363,7 @@ public class MainActivity extends Activity {
     }
     MediaInfo fetchXSyndication(String id, String url) throws Exception {
         String api = "https://cdn.syndication.twimg.com/tweet-result?id=" + id + "&lang=ar&token=" + xToken(id);
-        JSONObject j = new JSONObject(httpGet(api, null));
+        JSONObject j = new JSONObject(httpGet(api, null, 8000));
         MediaInfo info = new MediaInfo();
         info.platform = "X"; info.sourceUrl = url;
         info.title = j.optString("text");
@@ -2400,7 +2404,7 @@ public class MainActivity extends Activity {
         return xFinish(info);
     }
     MediaInfo fetchXFx(String user, String id, String url) throws Exception {
-        JSONObject j = new JSONObject(httpGet("https://api.fxtwitter.com/" + user + "/status/" + id, null));
+        JSONObject j = new JSONObject(httpGet("https://api.fxtwitter.com/" + user + "/status/" + id, null, 12000));
         JSONObject t = j.optJSONObject("tweet");
         if (t == null) throw new Exception("fxTwitter: " + j.optString("message", "لا توجد بيانات"));
         MediaInfo info = new MediaInfo();
@@ -2457,7 +2461,7 @@ public class MainActivity extends Activity {
         return xFinish(info);
     }
     MediaInfo fetchXVx(String user, String id, String url) throws Exception {
-        JSONObject j = new JSONObject(httpGet("https://api.vxtwitter.com/" + user + "/status/" + id, null));
+        JSONObject j = new JSONObject(httpGet("https://api.vxtwitter.com/" + user + "/status/" + id, null, 8000));
         MediaInfo info = new MediaInfo();
         info.platform = "X"; info.sourceUrl = url;
         info.title = j.optString("text");
@@ -2477,6 +2481,41 @@ public class MainActivity extends Activity {
         if (info.qualities.isEmpty()) throw new Exception("المنشور ما فيه فيديو");
         return xFinish(info);
     }
+
+    // Last resort: vx/fx embed pages. Their api.* hosts sometimes sit behind
+    // a Cloudflare challenge (verified 2026-12-23 on a public 1080p post),
+    // but the embed page served to link-preview bots still carries og:video
+    // with the best mp4 X stored. Needs a bot UA; browser UA gets a stub.
+    static String metaContent(String html, String prop) {
+        Matcher m = Pattern.compile("<meta[^>]+(?:property|name)=\"" + Pattern.quote(prop)
+                + "\"[^>]+content=\"([^\"]*)\"").matcher(html == null ? "" : html);
+        if (!m.find()) return null;
+        return m.group(1).replace("&amp;", "&").replace("&quot;", "\"")
+                .replace("&#39;", "'").replace("&apos;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">");
+    }
+    MediaInfo fetchXEmbed(String user, String id, String url) throws Exception {
+        Map<String, String> h = new HashMap<>();
+        h.put("User-Agent", "Twitterbot/1.0");
+        Exception last = null;
+        for (String host : new String[]{"vxtwitter.com", "fixupx.com"}) {
+            try {
+                String html = httpGet("https://" + host + "/" + user + "/status/" + id, h, 8000);
+                String vurl = metaContent(html, "og:video:secure_url");
+                if (vurl == null) vurl = metaContent(html, "og:video");
+                if (vurl == null || !vurl.contains(".mp4"))
+                    throw new Exception("المنشور ما فيه فيديو");
+                MediaInfo info = new MediaInfo();
+                info.platform = "X"; info.sourceUrl = url;
+                String desc = metaContent(html, "og:description");
+                info.title = desc == null ? "" : desc;
+                info.thumb = metaContent(html, "og:image");
+                info.qualities.add(xQuality(vurl, 0, -1, 1));
+                return xFinish(info);
+            } catch (Exception e) { last = e; }
+        }
+        throw last != null ? last : new Exception("المنشور ما فيه فيديو");
+    }
     MediaInfo fetchX(String url) throws Exception {
         Pattern pat = Pattern.compile("([A-Za-z0-9_]{1,15})/status(?:es)?/(\\d+)");
         Matcher m = pat.matcher(url);
@@ -2488,6 +2527,8 @@ public class MainActivity extends Activity {
         catch (Exception e) { errors.append(e.getMessage()).append(" | "); }
         try { return fetchXFx(user, id, url); }
         catch (Exception e) { errors.append(e.getMessage()).append(" | "); }
+        try { return fetchXEmbed(user, id, url); }
+        catch (Exception e) { errors.append(e.getMessage()).append(" | "); }
         try { return fetchXVx(user, id, url); }
         catch (Exception e) { errors.append(e.getMessage()); }
         String joined = errors.toString();
@@ -2495,7 +2536,7 @@ public class MainActivity extends Activity {
         if (joined.contains("404") || joined.toLowerCase(Locale.US).contains("not found"))
             throw new Exception("منشور X غير موجود أو محذوف، أو الحساب محمي.");
         if (joined.contains("429")) throw new Exception("X حدّد الطلبات مؤقتًا. جرّب بعد شوي.");
-        throw new Exception("تعذر جلب منشور X من كل المسارات. يمكن الحساب محمي أو صار عطل مؤقت، جرّب بعد شوي.");
+        throw new Exception("تعذر جلب منشور X من كل المسارات. افتح الرابط في X وتأكد إنه عام وفيه فيديو، وجرّب بعد شوي؛ وإذا نسختك قديمة حدّث التطبيق من الإعدادات.");
     }
 
     // ---------- YouTube (InnerTube VISIONOS + visitorData, mux on device) ----------

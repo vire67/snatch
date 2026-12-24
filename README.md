@@ -1,7 +1,7 @@
 # Snatch — اخطف مقطعك
 
-اخطف مقطعك بأعلى جودة وبدون علامة مائية — تطبيق عربي لتحميل المقاطع العامة، مع حذف الموسيقى على الجهاز نفسه. اسم Snatch بمعنى خطف المقطع بسرعة.
-Snatch your clip at the highest quality, watermark-free. An Arabic-first downloader for public clips, with on-device music removal.
+اخطف مقطعك بأعلى جودة — تطبيق عربي لتحميل مقاطعك الخاصة أو المرخّصة لك، مع حذف الموسيقى على الجهاز نفسه. اسم Snatch بمعنى خطف المقطع بسرعة.
+Snatch your clip at the highest quality. An Arabic-first downloader for your own or licensed clips, with on-device music removal.
 
 > **إفصاح:** بُني هذا المشروع بالكامل بمساعدة الذكاء الاصطناعي.
 > **Disclosure:** This project was built entirely with AI assistance.
@@ -22,7 +22,7 @@ Android 7.0+ (API 24). عند التثبيت من خارج المتجر قد ي�
 
 ## المميزات — Features
 
-- **TikTok** بنسخة نظيفة HD بدون علامة مائية عند توفرها.
+- **TikTok** بجودة HD عند توفرها. لا تستخدمه لإزالة علامة مائية أو نسبة محتوى غيرك إليك.
 - **Instagram وX وYouTube** بأعلى جودة متاحة من المصدر، ويوتيوب حتى 4K
   مع دمج الصوت في ملف واحد، وخيار «الصوت فقط» للمنصات الأربع. ومن X
   يكتشف التطبيق نسخ HLS الأعلى من سلم mp4 متى وُجدت (مثل 1080p الحقيقية
@@ -54,12 +54,12 @@ Android 7.0+ (API 24). عند التثبيت من خارج المتجر قد ي�
 
 ## إخلاء مسؤولية — Disclaimer
 
-هذه أداة لتحميل **المحتوى العام** فقط. أنت وحدك المسؤول عن حقوق ما تحمّله
+هذه أداة لتحميل **محتواك الخاص أو ما عندك إذن صريح بتحميله** فقط. كون المقطع عامًا لا يعني أن حقوقه سقطت. أنت وحدك المسؤول عن حقوق ما تحمّله
 وعن استخدامك له، وعن الالتزام بشروط المنصات والقوانين المعمول بها.
 المشروع غير تابع لـTikTok أو Instagram أو X أو YouTube ولا معتمد من أي منها،
 ولا يتجاوز المحتوى الخاص أو المدفوع أو المحمي بـDRM.
 
-This is a tool for downloading **public content** only. You alone are
+This is a tool for downloading **your own content or content you are expressly licensed to download** only. Public visibility does not waive rights. You alone are
 responsible for the rights to what you download and for complying with
 platform terms and applicable law. This project is not affiliated with or
 endorsed by TikTok, Instagram, X, or YouTube, and it does not bypass

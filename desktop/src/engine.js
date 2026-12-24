@@ -87,7 +87,19 @@ function request(url, opts, redirects) {
       }
       resolve({ res, code, finalUrl: u.toString() });
     });
-    req.setTimeout(opts.timeout || 60000, () => req.destroy(new Error('timeout')));
+    req.setTimeout(opts.timeout || 60000, () => { req.destroy(); reject(new Error('timeout')); });
+    // Hard overall deadline for small API calls: socket-inactivity timeout
+    // alone lets a slow-drip Cloudflare challenge hang a fetch for minutes
+    // (verified 2026-12-23: api.fxtwitter >96s despite a 15s timeout).
+    // Downloads must NOT set hardTimeout; they keep inactivity timeouts.
+    if (opts.hardTimeout) {
+      // Absolute deadline across redirects, not per-hop.
+      if (!opts._hardDeadline) opts._hardDeadline = Date.now() + opts.hardTimeout;
+      const remaining = Math.max(1, opts._hardDeadline - Date.now());
+      const hard = setTimeout(() => { req.destroy(); reject(new Error('timeout')); }, remaining);
+      req.on('response', (res) => { res.on('end', () => clearTimeout(hard)); res.on('close', () => clearTimeout(hard)); });
+      req.on('error', () => clearTimeout(hard));
+    }
     req.on('error', (e) => {
       if (opts.signal && opts.signal.aborted) reject(new Error('CANCELLED'));
       else reject(e);
@@ -222,7 +234,7 @@ async function downloadHlsToFile(playlistUrl, dest, onProgress, signal) {
 async function fetchTikTok(url) {
   const resolved = await resolveRedirect(url);
   const api = 'https://www.tikwm.com/api/?hd=1&url=' + encodeURIComponent(resolved);
-  const j = await httpJson(api);
+  const j = await httpJson(api, { timeout: 30000, hardTimeout: 30000 });
   if (j.code !== 0) throw new Error('تيك توك: ' + (j.msg || 'تعذر جلب المقطع، يمكن خاص أو محذوف'));
   const d = j.data || {};
   const info = {
@@ -299,7 +311,7 @@ function parseHlsMaster(text, baseUrl) {
 }
 async function xHlsQuality(masterUrl, maxMp4Short, durationSec, vidIndex) {
   try {
-    const { streams, audios } = parseHlsMaster(await httpText(masterUrl), masterUrl);
+    const { streams, audios } = parseHlsMaster(await httpText(masterUrl, { timeout: 10000, hardTimeout: 10000 }), masterUrl);
     if (!streams.length) return null;
     streams.sort((a, b) => b.short - a.short || b.bandwidth - a.bandwidth);
     const best = streams[0];
@@ -340,7 +352,7 @@ function xFinish(info) {
 }
 async function fetchXSyndication(id, url) {
   const api = 'https://cdn.syndication.twimg.com/tweet-result?id=' + id + '&lang=ar&token=' + xToken(id);
-  const j = await httpJson(api);
+  const j = await httpJson(api, { timeout: 8000, hardTimeout: 8000 });
   const info = { platform: 'X', sourceUrl: url, title: j.text || '', thumb: null, durationSec: -1, qualities: [], audio: null, note: null };
   const media = j.mediaDetails;
   if (!media) throw new Error('المنشور ما فيه فيديو');
@@ -370,7 +382,7 @@ async function fetchXSyndication(id, url) {
   return xFinish(info);
 }
 async function fetchXFx(user, id, url) {
-  const j = await httpJson('https://api.fxtwitter.com/' + user + '/status/' + id);
+  const j = await httpJson('https://api.fxtwitter.com/' + user + '/status/' + id, { timeout: 12000, hardTimeout: 12000 });
   const t = j && j.tweet;
   if (!t) throw new Error('fxTwitter: ' + ((j && j.message) || 'لا توجد بيانات'));
   const info = { platform: 'X', sourceUrl: url, title: t.text || '', thumb: null, durationSec: -1, qualities: [], audio: null, note: null };
@@ -405,7 +417,7 @@ async function fetchXFx(user, id, url) {
   return xFinish(info);
 }
 async function fetchXVx(user, id, url) {
-  const j = await httpJson('https://api.vxtwitter.com/' + user + '/status/' + id);
+  const j = await httpJson('https://api.vxtwitter.com/' + user + '/status/' + id, { timeout: 8000, hardTimeout: 8000 });
   const info = { platform: 'X', sourceUrl: url, title: j.text || '', thumb: null, durationSec: -1, qualities: [], audio: null, note: null };
   let vidIndex = 0;
   for (const m of j.media_extended || []) {
@@ -418,6 +430,36 @@ async function fetchXVx(user, id, url) {
   if (!info.qualities.length) throw new Error('المنشور ما فيه فيديو');
   return xFinish(info);
 }
+
+// Last resort: the vx/fx embed pages. Their api.* hosts sometimes sit behind
+// a Cloudflare challenge (verified 2026-12-23: api.fxtwitter/api.vxtwitter
+// 403 from some networks while the post was public with a 1080p video), but
+// the embed page served to link-preview bots still carries og:video with the
+// best mp4 X stored. Needs a bot UA; a browser UA gets a redirect stub.
+function metaContent(html, prop) {
+  const re = new RegExp('<meta[^>]+(?:property|name)="' + prop.replace(/[:]/g, '\\:') +
+    '"[^>]+content="([^"]*)"');
+  const m = re.exec(html || '');
+  return m ? m[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>') : null;
+}
+async function fetchXEmbed(user, id, url) {
+  let lastErr = null;
+  for (const host of ['vxtwitter.com', 'fixupx.com']) {
+    try {
+      const html = await httpText('https://' + host + '/' + user + '/status/' + id,
+        { timeout: 8000, hardTimeout: 8000, headers: { 'User-Agent': 'Twitterbot/1.0' } });
+      const vurl = metaContent(html, 'og:video:secure_url') || metaContent(html, 'og:video');
+      if (!vurl || !vurl.includes('.mp4')) throw new Error('المنشور ما فيه فيديو');
+      const info = { platform: 'X', sourceUrl: url,
+        title: metaContent(html, 'og:description') || '',
+        thumb: metaContent(html, 'og:image'), durationSec: -1,
+        qualities: [xQuality(vurl, 0, -1, 1)], audio: null, note: null };
+      return xFinish(info);
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('المنشور ما فيه فيديو');
+}
 async function fetchX(url) {
   let target = url;
   let m = /([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d+)/.exec(target);
@@ -428,19 +470,27 @@ async function fetchX(url) {
   if (!m) throw new Error('ما لقيت رقم المنشور في رابط X');
   const user = m[1], id = m[2];
   const errors = [];
-  for (const attempt of [
-    () => fetchXSyndication(id, url),
-    () => fetchXFx(user, id, url),
-    () => fetchXVx(user, id, url),
+  for (const [name, attempt] of [
+    ['syndication', () => fetchXSyndication(id, url)],
+    ['fxTwitter', () => fetchXFx(user, id, url)],
+    ['embed', () => fetchXEmbed(user, id, url)],
+    ['vxTwitter', () => fetchXVx(user, id, url)],
   ]) {
-    try { return await attempt(); }
-    catch (e) { errors.push(e.message || String(e)); }
+    const t0 = Date.now();
+    try {
+      const info = await attempt();
+      if (process.env.SNATCH_DEBUG) console.error('[x]', name, 'ok', Date.now() - t0, 'ms');
+      return info;
+    } catch (e) {
+      if (process.env.SNATCH_DEBUG) console.error('[x]', name, 'fail', Date.now() - t0, 'ms', e.message);
+      errors.push(e.message || String(e));
+    }
   }
   const joined = errors.join(' | ');
   if (/ما فيه فيديو/.test(joined)) throw new Error('المنشور ما فيه فيديو قابل للتحميل.');
   if (/404|not found|NOT_FOUND/i.test(joined)) throw new Error('منشور X غير موجود أو محذوف، أو الحساب محمي.');
   if (/429|rate/i.test(joined)) throw new Error('X حدّد الطلبات مؤقتًا. جرّب بعد شوي.');
-  throw new Error('تعذر جلب منشور X من كل المسارات. يمكن الحساب محمي أو صار عطل مؤقت، جرّب بعد شوي.');
+  throw new Error('تعذر جلب منشور X من كل المسارات. افتح الرابط في X وتأكد إنه عام وفيه فيديو، وجرّب بعد شوي؛ وإذا نسختك قديمة حدّث التطبيق من الإعدادات.');
 }
 
 // ---------- YouTube (InnerTube VISIONOS + visitorData, mux locally) ----------
@@ -719,6 +769,6 @@ async function downloadQuality(info, q, destDir, ffmpegPath, onProgress, signal)
 module.exports = {
   UA_MOBILE, COBALT_INSTANCES,
   extractUrl, detectPlatform, friendly, safeName, fmtSize,
-  fetchMedia, fetchTikTok, fetchX, fetchYouTube, fetchInstagram, cobaltResolve,
+  fetchMedia, fetchTikTok, fetchX, fetchXEmbed, fetchYouTube, fetchInstagram, cobaltResolve,
   downloadToFile, downloadQuality, runFfmpeg, httpText, parseHlsMaster, xHlsQuality, downloadHlsToFile,
 };
