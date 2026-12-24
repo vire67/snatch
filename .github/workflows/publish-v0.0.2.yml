@@ -1,0 +1,62 @@
+name: Publish Snatch v0.0.2
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/publish-v0.0.2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download release assets
+        run: |
+          set -euo pipefail
+          mkdir -p assets parts
+          curl -fL --retry 3 -o assets/Snatch-0.0.2-android.apk "https://muse.ai/files/1469766686227157/3092893111077131/zmxw6uyldlj6x1zjf60qd4h5/Snatch-0.0.2-android.apk"
+          curl -fL --retry 3 -o parts/win.part-00 "https://muse.ai/files/1469766686227157/4691861851059220/dvl97nbm9jlmmq09mv3job2w/win.part-00"
+          curl -fL --retry 3 -o parts/win.part-01 "https://muse.ai/files/1469766686227157/1169332456087926/t1uz1shej69wm5su7t08c2rf/win.part-01"
+          curl -fL --retry 3 -o parts/win.part-02 "https://muse.ai/files/1469766686227157/1041006135099177/rb68ezi77827i6o4w7ro1f5w/win.part-02"
+          curl -fL --retry 3 -o parts/linux.part-00 "https://muse.ai/files/1469766686227157/2246229169289295/8u0dgf7ji668xjvkuno2x7rh/linux.part-00"
+          curl -fL --retry 3 -o parts/linux.part-01 "https://muse.ai/files/1469766686227157/1178417371299916/lxzhv6q9hxvqjwtyt9a1pzg7/linux.part-01"
+          curl -fL --retry 3 -o assets/SHA256SUMS.txt "https://muse.ai/files/1469766686227157/1708585930817062/0f2rrc4h71v5agrtqd677vbl/SHA256SUMS.txt"
+          cat parts/win.part-00 parts/win.part-01 parts/win.part-02 > assets/Snatch-0.0.2-windows-x64.zip
+          cat parts/linux.part-00 parts/linux.part-01 > assets/Snatch-0.0.2-linux-x64.tar.gz
+          ls -l assets
+
+      - name: Verify checksums
+        working-directory: assets
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Create or complete release v0.0.2
+        run: |
+          set -euo pipefail
+          cd assets
+          if gh release view v0.0.2 >/dev/null 2>&1; then
+            echo "Release v0.0.2 already exists; uploading only missing assets."
+            existing="$(gh release view v0.0.2 --json assets --jq '.assets[].name')"
+            for f in Snatch-0.0.2-android.apk Snatch-0.0.2-windows-x64.zip Snatch-0.0.2-linux-x64.tar.gz SHA256SUMS.txt; do
+              if printf '%s\n' "$existing" | grep -qx "$f"; then
+                echo "Already present: $f"
+              else
+                gh release upload v0.0.2 "$f"
+              fi
+            done
+          else
+            gh release create v0.0.2 \
+              Snatch-0.0.2-android.apk \
+              Snatch-0.0.2-windows-x64.zip \
+              Snatch-0.0.2-linux-x64.tar.gz \
+              SHA256SUMS.txt \
+              --title "Snatch 0.0.2 — إصلاح جلب X" \
+              --notes "إصلاح جلب مقاطع X بعد حجب المسار القديم: مسارات بديلة متعددة بينها التضمين، واكتشاف HLS لالتقاط 1080p الحقيقية عند توفرها عند X، ومهلات صارمة لكل مسار حتى لا يعلّق الجلب، ورسائل خطأ أوضح. التحديث يصل من داخل التطبيق."
+          fi
+          gh release view v0.0.2 --json tagName,name,url,assets
